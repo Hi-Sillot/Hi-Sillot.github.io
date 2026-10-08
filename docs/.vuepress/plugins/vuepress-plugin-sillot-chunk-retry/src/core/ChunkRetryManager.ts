@@ -103,6 +103,7 @@ export class ChunkRetryManager {
   private isApplyingModule = false
   private resolveRoutePathFn: ((pathname: string, currentPath?: string) => string) | null = null
   private lastRecoveredPath: string | null = null
+  private isNavigating = false
 
   constructor(router: RouterLike, options: ChunkRetryOptions = {}) {
     this.router = router
@@ -125,6 +126,7 @@ export class ChunkRetryManager {
     try { sessionStorage.removeItem('__chunkRetryCount') } catch {}
 
     this.router.beforeEach((to: RouteLocationNormalized) => {
+      this.isNavigating = true
       this.pendingTarget = to
 
       if (this.pathModules.has(to.path) && this.routes) {
@@ -137,6 +139,7 @@ export class ChunkRetryManager {
     })
 
     this.router.afterEach(() => {
+      this.isNavigating = false
       if (this.pendingLoaderRestore) {
         const { routeKey, originalLoader } = this.pendingLoaderRestore
         this.restoreRouteLoader(routeKey, originalLoader)
@@ -161,6 +164,7 @@ export class ChunkRetryManager {
     })
 
     this.router.onError((error: Error, to: RouteLocationNormalized) => {
+      this.isNavigating = false
       if (this.isApplyingModule) return
       if (!isDynamicImportError(error)) return
       const target = this.pendingTarget || to
@@ -174,6 +178,14 @@ export class ChunkRetryManager {
 
       const failedUrl = extractFailedUrl(error)
       if (!failedUrl) return
+
+      // 导航期间的 preloadError 来自路由 loader 本身。此时绝不能 preventDefault：
+      // Vite 的 handlePreloadError 在 defaultPrevented 时直接 return undefined，
+      // 于是 loader 以 undefined 成功 resolve，VuePress 把 _pageChunk 记成 undefined，
+      // 渲染 computed 取 i.value._pageData 必然抛错，页面停在旧布局且 URL 已变。
+      // 放行让异常冒泡到 router.onError，走 recoverWithCacheBusting →
+      // patchRouteLoader → navigateWithFallback 的完整恢复链。
+      if (this.isNavigating) return
 
       event.preventDefault()
 

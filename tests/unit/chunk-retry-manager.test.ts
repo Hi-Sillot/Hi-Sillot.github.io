@@ -301,6 +301,64 @@ describe('ChunkRetryManager', () => {
       expect(recoverSpy).not.toHaveBeenCalled()
       recoverSpy.mockRestore()
     })
+
+    describe('during navigation (route loader owns the failure)', () => {
+      function startNavigation(manager: ChunkRetryManager, router: ReturnType<typeof createMockRouter>) {
+        manager.init()
+        const target = createMockLocation('/other-page/', 'other-page')
+        router._guards.beforeEach[0](target, createMockLocation('/test/'))
+        return target
+      }
+
+      it('does not preventDefault so Vite re-throws into router.onError', () => {
+        const target = startNavigation(manager, router)
+        const event = createMockPreloadEvent(new Error('Failed to fetch dynamically imported module: https://example.com/assets/page.js'))
+        window.dispatchEvent(event)
+
+        // Must stay un-prevented: preventDefault() makes Vite's handlePreloadError
+        // return undefined, so the route loader resolves undefined and VuePress
+        // stores _pageChunk = undefined -> _pageData render crash.
+        expect(event.defaultPrevented).toBe(false)
+        expect(target).toBeTruthy()
+      })
+
+      it('does not start secondary recovery during navigation', () => {
+        startNavigation(manager, router)
+        const recoverSpy = vi.spyOn(manager as any, 'recoverSecondaryChunk')
+        const event = createMockPreloadEvent(new Error('Failed to fetch dynamically imported module: https://example.com/assets/page.js'))
+        window.dispatchEvent(event)
+
+        expect(recoverSpy).not.toHaveBeenCalled()
+        recoverSpy.mockRestore()
+      })
+
+      it('routes the failure through router.onError instead', () => {
+        startNavigation(manager, router)
+        const onErrorFn = router._guards.onError[0]
+        onErrorFn(new Error('Failed to fetch dynamically imported module: https://example.com/assets/page.js'), createMockLocation('/other-page/', 'other-page'), createMockLocation('/test/'))
+
+        expect((manager as any).isRecovering).toBe(true)
+        expect((manager as any).isNavigating).toBe(false)
+      })
+
+      it('re-enables preventDefault after navigation settles', () => {
+        startNavigation(manager, router)
+        router._guards.afterEach[0](createMockLocation('/other-page/', 'other-page'), createMockLocation('/test/'))
+
+        const event = createMockPreloadEvent(new Error('Failed to fetch dynamically imported module: https://example.com/assets/page.js'))
+        window.dispatchEvent(event)
+
+        expect(event.defaultPrevented).toBe(true)
+      })
+
+      it('clears isNavigating when onError fires for a non-import error', () => {
+        startNavigation(manager, router)
+        router._guards.onError[0](new Error('Navigation aborted'), createMockLocation('/other-page/', 'other-page'), createMockLocation('/test/'))
+
+        expect((manager as any).isNavigating).toBe(false)
+        expect((manager as any).isRecovering).toBe(false)
+      })
+    })
   })
 
   describe('unhandledrejection', () => {
