@@ -9,7 +9,7 @@ import TestNaiveUi from "./components/TestNaiveUi.vue";
 // TDesign
 import mTDesign from 'tdesign-mobile-vue';
 // 引入组件库的少量全局样式变量
-import "tdesign-mobile-vue/es/style/index.css";
+import "tdesign-mobile-vue/dist/tdesign.css";
 
 // 组件
 import BannerTopArchived from "./plugins/vuepress-plugin-sillot-block/banner/components/BannerTopArchived.vue";
